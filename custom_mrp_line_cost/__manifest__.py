@@ -3,7 +3,7 @@
 
 {
     "name": "Custom MRP Line Cost",
-    "version": "18.0.1.0.0",
+    "version": "18.0.1.0.2",
     "category": "MRP",
     "license": "AGPL-3",
     "author": "AvanzOSC",
@@ -24,6 +24,7 @@
         "views/killing_cost_view.xml",
         "views/mrp_bom_view.xml",
         "views/stock_move_line_view.xml",
+        "views/stock_move_line_detailed_views.xml",
         "views/mrp_workcenter_view.xml",
         "views/mrp_routing_workcenter_view.xml",
         "views/mrp_workorder_view.xml",

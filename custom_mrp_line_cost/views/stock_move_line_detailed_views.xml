@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo>
+  <!-- HT02687: columnas Palet/Cantidad palet/Peso bruto de las operaciones
+       detalladas, sobre los campos de este modulo (v14): pallet_id es un
+       PRODUCTO marcado "Es palet", no un empaquetado. Van delante de 'Hecho'. -->
+  <record id="view_stock_move_line_detailed_operation_tree_pallet" model="ir.ui.view">
+    <field name="model">stock.move.line</field>
+    <field name="inherit_id" ref="stock.view_stock_move_line_detailed_operation_tree" />
+    <field name="arch" type="xml">
+      <field name="quantity" position="before">
+        <field
+          name="pallet_id"
+          options="{'no_create': True, 'no_create_edit': True, 'no_open': True}"
+          readonly="state in ('cancel', 'done')"
+          optional="show"
+        />
+        <field
+          name="pallet"
+          string="Cantidad palet"
+          readonly="state in ('cancel', 'done')"
+          optional="show"
+        />
+        <field
+          name="brut"
+          string="Peso bruto"
+          readonly="state in ('cancel', 'done')"
+          optional="show"
+          sum="Total Peso bruto"
+        />
+      </field>
+      <!-- HT02687: 'Unidades' era de la otra compañia (unidades enteras de
+           pollo); aqui no tiene sentido -->
+      <field name="download_unit" position="attributes">
+        <attribute name="column_invisible">True</attribute>
+      </field>
+    </field>
+  </record>
+</odoo>

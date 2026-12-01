@@ -231,14 +231,22 @@ class StockMoveLine(models.Model):
                 percentage = line.quantity * 100 / line.production_id.origin_qty
             line.percentage = percentage
 
-    @api.onchange("brut", "pallet", "container", "pallet_id")
+    @api.onchange("brut", "pallet", "container", "pallet_id", "product_packaging_id")
     def onchange_brut(self):
-        if self.brut:
-            self.quantity = (
-                self.brut
-                - (self.pallet * self.pallet_id.weight)
-                - (self.container * self.production_id.packaging_id.weight)
-            )
+        if not self.brut:
+            return
+        packaging_weight = 0.0
+        if self.production_id and self.production_id.packaging_id:
+            packaging_weight = self.production_id.packaging_id.weight or 0.0
+        elif "product_packaging_id" in self._fields and self.product_packaging_id:
+            # HT02687: en albaranes de carga no hay produccion; el peso de la
+            # caja esta en el empaquetado de la linea (p. ej. "Caja" 1,5 kg).
+            packaging_weight = self.product_packaging_id.weight or 0.0
+        self.quantity = (
+            self.brut
+            - (self.pallet or 0) * (self.pallet_id.weight or 0.0)
+            - (self.container or 0) * packaging_weight
+        )
 
     @api.onchange("container")
     def onchange_container(self):
