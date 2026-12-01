@@ -11,19 +11,19 @@
         <field
           name="pallet_id"
           options="{'no_create': True, 'no_create_edit': True, 'no_open': True}"
-          readonly="state in ('cancel', 'done')"
+          readonly="state in ('cancel', 'done') and is_locked"
           optional="show"
         />
         <field
           name="pallet"
           string="Cantidad palet"
-          readonly="state in ('cancel', 'done')"
+          readonly="state in ('cancel', 'done') and is_locked"
           optional="show"
         />
         <field
           name="brut"
           string="Peso bruto"
-          readonly="state in ('cancel', 'done')"
+          readonly="state in ('cancel', 'done') and is_locked"
           optional="show"
           sum="Total Peso bruto"
         />
