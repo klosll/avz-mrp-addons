@@ -23,6 +23,14 @@ class MrpProduction(models.Model):
                         "location_dest_id": self.production_location_id.id,
                         "company_id": self.company_id.id,
                         "raw_material_production_id": self.id,
+                        # En v18, los movimientos de entrada sin "picked" se
+                        # cancelan en mrp.production._post_inventory() (que llama
+                        # a _action_cancel -> _do_unreserve y borra las lineas),
+                        # y stock.move._action_done() descarta las lineas que no
+                        # esten marcadas como picked. En v14 bastaba con informar
+                        # qty_done; aqui hay que marcar movimiento Y lineas para
+                        # que las operaciones detalladas se conserven al validar.
+                        "picked": True,
                         "move_line_ids": [
                             (
                                 0,
@@ -36,6 +44,7 @@ class MrpProduction(models.Model):
                                     "company_id": self.company_id.id,
                                     "lot_id": quant.lot_id.id,
                                     "production_id": self.id,
+                                    "picked": True,
                                 },
                             )
                         ],
