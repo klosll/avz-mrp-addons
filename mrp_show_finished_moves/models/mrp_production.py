@@ -13,24 +13,59 @@ class MrpProduction(models.Model):
 
     last_manufactured_lot = fields.Char(
         compute="_compute_last_manufactured_lot",
+        inverse="_inverse_last_manufactured_lot",
+        help="Serial numbers are generated starting from this value plus one. "
+        "Changing it on a confirmed manufacturing order regenerates the "
+        "finished serial numbers that are not done. Clear it to use the last "
+        "manufactured lot again.",
+    )
+    manual_last_manufactured_lot = fields.Char(
+        copy=False,
+    )
+    show_finished_moves = fields.Boolean(
+        related="picking_type_id.show_finished_moves",
     )
 
-    @api.depends("product_id")
+    @api.depends("product_id", "manual_last_manufactured_lot")
     def _compute_last_manufactured_lot(self):
-        MoveLine = self.env["stock.move.line"]
         for production in self:
-            last_line = MoveLine.search(
-                [
-                    ("product_id", "=", production.product_id.id),
-                    ("lot_id", "!=", False),
-                    ("state", "=", "done"),
-                ],
-                order="id desc",
-                limit=1,
-            )
             production.last_manufactured_lot = (
-                last_line.lot_id.name if last_line else False
+                production.manual_last_manufactured_lot
+                or production._get_last_manufactured_lot()
             )
+
+    def _inverse_last_manufactured_lot(self):
+        for production in self:
+            real_lot = production._get_last_manufactured_lot()
+            value = (production.last_manufactured_lot or "").strip() or False
+            production.manual_last_manufactured_lot = (
+                value if value != real_lot else False
+            )
+            if (
+                production.show_finished_moves
+                and production.state in ACTIVE_STATES
+                and production.product_id.tracking == "serial"
+            ):
+                production.with_context(
+                    skip_qty_producing_sync=True
+                )._auto_generate_finished_serials(
+                    last_lot=value or real_lot, force=True
+                )
+
+    def _get_last_manufactured_lot(self):
+        self.ensure_one()
+        if self.product_id.tracking != "serial":
+            return False
+        last_line = self.env["stock.move.line"].search(
+            [
+                ("product_id", "=", self.product_id.id),
+                ("lot_id", "!=", False),
+                ("state", "=", "done"),
+            ],
+            order="id desc",
+            limit=1,
+        )
+        return last_line.lot_id.name if last_line else False
 
     def write(self, vals):
         old_lot_names = {}
@@ -46,18 +81,21 @@ class MrpProduction(models.Model):
 
         res = super().write(vals)
 
-        if "qty_producing" not in vals and "lot_producing_id" not in vals:
+        productions = self.filtered("show_finished_moves")
+        if not productions or (
+            "qty_producing" not in vals and "lot_producing_id" not in vals
+        ):
             return res
 
         ctx = self.env.context
 
         if not ctx.get("skip_action_assign"):
-            self.with_context(skip_action_assign=True).action_assign()
+            productions.with_context(skip_action_assign=True).action_assign()
 
         if ctx.get("skip_qty_producing_sync"):
             return res
 
-        active = self.filtered(lambda p: p.state in ACTIVE_STATES)
+        active = productions.filtered(lambda p: p.state in ACTIVE_STATES)
 
         for production in active.filtered(lambda p: p.product_id.tracking == "serial"):
             production.with_context(
@@ -95,7 +133,9 @@ class MrpProduction(models.Model):
 
     def action_confirm(self):
         res = super().action_confirm()
-        for production in self.filtered(lambda p: p.product_id.tracking == "serial"):
+        for production in self.filtered(
+            lambda p: p.show_finished_moves and p.product_id.tracking == "serial"
+        ):
             production.with_context(skip_qty_producing_sync=True).write(
                 {"qty_producing": production.product_qty}
             )
@@ -104,7 +144,7 @@ class MrpProduction(models.Model):
 
     @api.onchange("qty_producing", "lot_producing_id")
     def _onchange_producing(self):
-        if self.product_id.tracking == "serial":
+        if self.show_finished_moves and self.product_id.tracking == "serial":
             self.sudo()._set_qty_producing(False)
             return
         return super()._onchange_producing()
@@ -112,7 +152,8 @@ class MrpProduction(models.Model):
     @api.onchange("lot_producing_id")
     def _onchange_lot_producing_id_warning(self):
         if (
-            self._origin.id
+            self.show_finished_moves
+            and self._origin.id
             and self.lot_producing_id
             and self._origin.lot_producing_id != self.lot_producing_id
         ):
@@ -131,7 +172,7 @@ class MrpProduction(models.Model):
             }
 
     def button_mark_done(self):
-        for production in self:
+        for production in self.filtered("show_finished_moves"):
             finished_move = production.move_finished_ids.filtered(
                 lambda m, p=production: m.product_id == p.product_id
             )
@@ -185,26 +226,37 @@ class MrpProduction(models.Model):
                     no_label=_("No, review data first"),
                 )
 
+        previous_productions = self.procurement_group_id.mrp_production_ids
+
         res = super().button_mark_done()
 
-        for production in self:
+        for production in self.filtered("show_finished_moves"):
             if production.qty_produced > production.product_qty:
                 production.product_qty = production.qty_produced
 
-            backorders = self.env["mrp.production"].search(
-                [
-                    ("procurement_group_id", "=", production.procurement_group_id.id),
-                    ("id", "!=", production.id),
-                    ("state", "!=", "done"),
-                ]
+            if not production.procurement_group_id:
+                continue
+            backorders = (
+                self.env["mrp.production"].search(
+                    [
+                        (
+                            "procurement_group_id",
+                            "=",
+                            production.procurement_group_id.id,
+                        ),
+                        ("id", "!=", production.id),
+                        ("state", "!=", "done"),
+                    ]
+                )
+                - previous_productions
             )
             for backorder in backorders:
-                backorder._compute_last_manufactured_lot()
+                backorder.invalidate_recordset(["last_manufactured_lot"])
                 if (
                     backorder.last_manufactured_lot
                     and backorder.product_id.tracking == "serial"
                 ):
-                    backorder._auto_generate_finished_serials()
+                    backorder._auto_generate_finished_serials(force=True)
 
         return res
 
@@ -218,11 +270,13 @@ class MrpProduction(models.Model):
         )
 
     def _set_qty_producing(self, pick_manual_consumption_moves=True):
-        serial_productions = self.filtered(lambda p: p.product_id.tracking == "serial")
+        serial_productions = self.filtered(
+            lambda p: p.show_finished_moves and p.product_id.tracking == "serial"
+        )
         other_productions = self - serial_productions
 
         if other_productions:
-            for production in other_productions:
+            for production in other_productions.filtered("show_finished_moves"):
                 production.move_raw_ids.filtered(self._is_wo_auto_picked).write(
                     {"picked": False}
                 )
@@ -286,7 +340,9 @@ class MrpProduction(models.Model):
             set_consumed_qty=set_consumed_qty,
         )
         for production in (all_productions - self).filtered(
-            lambda p: p.product_id.tracking == "serial" and p.state in ACTIVE_STATES
+            lambda p: p.show_finished_moves
+            and p.product_id.tracking == "serial"
+            and p.state in ACTIVE_STATES
         ):
             production.with_context(skip_qty_producing_sync=True).write(
                 {"qty_producing": production.product_qty}
@@ -295,7 +351,10 @@ class MrpProduction(models.Model):
         return all_productions
 
     def action_assign(self):
-        for production in self:
+        standard_productions = self.filtered(lambda p: not p.show_finished_moves)
+        if standard_productions:
+            super(MrpProduction, standard_productions).action_assign()
+        for production in self - standard_productions:
             raw_moves = production.move_raw_ids.filtered(
                 lambda m: m.state not in ("done", "cancel")
             )
@@ -359,7 +418,7 @@ class MrpProduction(models.Model):
                 wo.qty_producing = quantity_done
                 wo.qty_produced = quantity_done
 
-    def _auto_generate_finished_serials(self):
+    def _auto_generate_finished_serials(self, last_lot=None, force=False):
         self.ensure_one()
         self_ctx = self.with_context(skip_qty_producing_sync=True)
 
@@ -367,14 +426,19 @@ class MrpProduction(models.Model):
         if not qty or qty <= 0:
             return
 
-        first_lot = self_ctx._increment_serial_number(self_ctx.last_manufactured_lot)
+        first_lot = self_ctx._increment_serial_number(
+            last_lot or self_ctx.last_manufactured_lot
+        )
         if not first_lot:
             return
 
         finished_move = self_ctx.move_finished_ids.filtered(
             lambda m: m.product_id == self_ctx.product_id
         )
-        if not finished_move:
+        has_lots = finished_move.move_line_ids.filtered(
+            lambda ml: ml.lot_name or ml.lot_id
+        )
+        if not finished_move or (has_lots and not force):
             return
 
         context = {
@@ -480,7 +544,7 @@ class MrpProduction(models.Model):
         }
 
     def _prepare_finished_extra_vals(self):
-        if self.product_id.tracking == "lot":
+        if self.show_finished_moves and self.product_id.tracking == "lot":
             return {}
         return super()._prepare_finished_extra_vals()
 
