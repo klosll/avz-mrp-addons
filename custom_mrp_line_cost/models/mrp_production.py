@@ -1,6 +1,7 @@
 # Copyright 2022 Berezi Amubieta - AvanzOSC
 # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl.html).
 from odoo import _, api, fields, models
+from odoo.tools.float_utils import float_compare
 
 KILLING_COST_DIGITS = (16, 3)
 
@@ -229,11 +230,70 @@ class MrpProduction(models.Model):
                     month_cost = line.workorder_ids[:1].workcenter_id.cost_ids.december
             line.month_cost = month_cost
 
+    def write(self, vals):
+        result = super().write(vals)
+        if {"lot_producing_id", "move_line_ids", "location_src_id", "state"} & set(vals):
+            self._sync_output_lot_cost()
+        return result
+
     def button_mark_done(self):
         result = super().button_mark_done()
         if "default_mrp_consumption_warning_line_ids" in self.env.context:
             self.button_calculate_costs()
+        self._sync_output_lot_cost()
         return result
+
+    def _sync_output_lot_cost(self):
+        """Lleva el coste medio de la OF al coste del lote de salida (HT02764).
+
+        En v18 el coste unitario del lote se guarda en stock.lot.purchase_price
+        (stock_lot_purchase_info): de ahí lo toman la valoración por lote del
+        informe «Stock a mano» (stock.quant.lot_cost / lot_value) y el coste
+        unitario de las líneas de almacén (stock_move_cost).
+        """
+        if "purchase_price" not in self.env["stock.lot"]._fields:
+            return
+        productions = self.filtered(
+            lambda p: p.lot_producing_id
+            and p.state != "cancel"
+            and p.average_cost
+            and p.average_cost > 0
+        )
+        if not productions:
+            return
+        # No sobrescribir el precio de un lote que también haya entrado por compra
+        lots = productions.mapped("lot_producing_id")
+        purchased_lot_ids = set(
+            self.env["stock.move.line"]
+            .sudo()
+            .search(
+                [
+                    ("lot_id", "in", lots.ids),
+                    ("state", "=", "done"),
+                    ("move_id.purchase_line_id", "!=", False),
+                ]
+            )
+            .mapped("lot_id.id")
+        )
+        Quant = self.env["stock.quant"].sudo()
+        for production in productions:
+            lot = production.lot_producing_id
+            if lot.id in purchased_lot_ids:
+                continue
+            cost = production.average_cost
+            if (
+                float_compare(lot.purchase_price or 0.0, cost, precision_digits=8)
+                == 0
+            ):
+                continue
+            lot.sudo().write({"purchase_price": cost})
+            # stock.quant.lot_cost no depende de lot_id.purchase_price (solo de
+            # lot_id y product_id): hay que recalcularlo y volcar lot_value.
+            quants = Quant.search([("lot_id", "=", lot.id)])
+            if quants:
+                quants = quants.with_company(production.company_id)
+                quants._compute_lot_cost()
+                quants._compute_lot_value()
 
     def button_calculate_costs(self):  # noqa: C901
         for production in self:

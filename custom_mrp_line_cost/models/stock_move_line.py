@@ -273,3 +273,27 @@ class StockMoveLine(models.Model):
         if self.applied_price:
             self.standard_price = self.applied_price
             self.onchange_standard_price()
+
+    def _get_lot_cost_productions(self):
+        return (
+            self.mapped("production_id")
+            | self.mapped("move_id.raw_material_production_id")
+        ).filtered(lambda p: p.lot_producing_id and p.state != "cancel")
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        lines = super().create(vals_list)
+        lines._get_lot_cost_productions()._sync_output_lot_cost()
+        return lines
+
+    def write(self, vals):
+        result = super().write(vals)
+        if {"quantity", "standard_price", "location_id", "lot_id"} & set(vals):
+            self._get_lot_cost_productions()._sync_output_lot_cost()
+        return result
+
+    def unlink(self):
+        productions = self._get_lot_cost_productions()
+        result = super().unlink()
+        productions.exists()._sync_output_lot_cost()
+        return result
