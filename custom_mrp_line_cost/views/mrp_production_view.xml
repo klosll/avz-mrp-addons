@@ -153,6 +153,10 @@
         <attribute name="optional">show</attribute>
         <attribute name="string">Lote de salida</attribute>
       </field>
+      <field name="lot_producing_id" position="after">
+        <field name="average_cost" optional="show" />
+        <field name="total_cost" optional="show" sum="Total" />
+      </field>
     </field>
   </record>
 </odoo>

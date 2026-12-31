@@ -76,6 +76,9 @@ class MrpProduction(models.Model):
     average_cost = fields.Float(
         string="Averga Cost", compute="_compute_average_cost", store=True
     )
+    total_cost = fields.Float(
+        string="Coste total", compute="_compute_total_cost", store=True
+    )
     cost = fields.Float(compute="_compute_cost", store=True)
     entry_total_amount = fields.Float(compute="_compute_entry_total_amount", store=True)
     output_total_amount = fields.Float(
@@ -150,6 +153,11 @@ class MrpProduction(models.Model):
             if source_qty != 0:
                 average_cost = sum(source_lines.mapped("amount")) / source_qty
             line.average_cost = average_cost
+
+    @api.depends("average_cost", "consume_qty")
+    def _compute_total_cost(self):
+        for production in self:
+            production.total_cost = production.average_cost * production.consume_qty
 
     def _compute_move_to_do_ids(self):
         for production in self:
