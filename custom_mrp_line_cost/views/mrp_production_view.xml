@@ -149,11 +149,14 @@
     <field name="model">mrp.production</field>
     <field name="inherit_id" ref="mrp.mrp_production_tree_view" />
     <field name="arch" type="xml">
+      <list position="attributes">
+        <attribute name="default_order">date_start desc, id desc</attribute>
+      </list>
       <field name="lot_producing_id" position="attributes">
         <attribute name="optional">show</attribute>
         <attribute name="string">Lote de salida</attribute>
       </field>
-      <field name="lot_producing_id" position="after">
+      <field name="product_qty" position="after">
         <field name="average_cost" optional="show" />
         <field name="total_cost" optional="show" sum="Total" />
       </field>

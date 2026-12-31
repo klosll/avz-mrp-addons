@@ -3,7 +3,7 @@
 
 {
     "name": "Custom MRP Line Cost",
-    "version": "18.0.1.0.5",
+    "version": "18.0.1.0.6",
     "category": "MRP",
     "license": "AGPL-3",
     "author": "AvanzOSC",
